@@ -2,18 +2,20 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 import { Sky } from './sky';
 import { Music } from './music';
+import { Gift, Heart, Sparks, Tree } from './icons';
 
 type Stage = 'closed' | 'opening' | 'card';
 
 // Ім'я в одному місці: «Для …» і звертання
 const NAME_FOR = 'Андріяни';
+const NAME = 'Андріяна';
 const NAME_CALL = 'Андріяно';
 
 const PARAGRAPHS = [
   'Нехай це Різдво принесе тобі багато тепла, щирих усмішок та справжнього затишку.',
   'Бажаю, щоб у новому році здійснювалися найзаповітніші мрії, поруч були люди, які дарують щастя, а кожен день приносив щось хороше та особливе.',
   'Нехай у твоєму житті буде більше приємних несподіванок, яскравих моментів, любові та приводів посміхатися.',
-  'Бережи свою посмішку, адже вона робить світ трішки красивішим ❤️',
+  'Бережи свою посмішку, адже вона робить світ трішки красивішим',
 ];
 
 const ease = [0.22, 1, 0.36, 1] as const;
@@ -29,6 +31,8 @@ export default function App() {
   const [opened, setOpened] = useState(false);
   // front — частинки поверх конверта й листівки (іскри з печатки, конфеті)
   const [front, setFront] = useState(false);
+  // шоу: небо темнішає, листівка з'їжджає вниз
+  const [show, setShow] = useState(false);
   const timers = useRef<number[]>([]);
 
   useEffect(() => {
@@ -62,6 +66,7 @@ export default function App() {
     };
     const seal = at('.seal');
     later(120, () => sky.current?.glitter(seal.x, seal.y, 34));
+    later(900, () => { const l = document.querySelector('.envelope')!.getBoundingClientRect(); sky.current?.swirl(l.left + l.width / 2, l.top + l.height * 0.75, l.width, l.height * 1.7); });
     later(1150, () => { const l = at('.letter'); sky.current?.confetti(l.x, l.y, 90); });
     later(2050, () => setStage('card'));
     later(2500, () => { sky.current?.launch('peony', innerWidth * 0.25); sky.current?.setAuto(true); });
@@ -74,6 +79,13 @@ export default function App() {
     if (music.current.playing) { music.current.pause(); setSound(false); }
     else setSound(await music.current.play());
   };
+
+  const startShow = () => {
+    setShow(true);
+    const year = String(new Date(Date.now() + 45 * 864e5).getFullYear()); // рік, що надходить
+    sky.current?.startShow(NAME, year, () => setShow(false));
+  };
+  const endShow = () => { sky.current?.stopShow(); setShow(false); };
 
   const replay = () => {
     timers.current.forEach(clearTimeout);
@@ -89,8 +101,9 @@ export default function App() {
   };
 
   return (
-    <main className={`scene stage-${stage}`} onPointerDown={touchSky}>
+    <main className={`scene stage-${stage} ${show ? 'show' : ''}`} onPointerDown={touchSky}>
       <div className="aurora" aria-hidden />
+      <div className="night" aria-hidden />
       <canvas ref={canvas} className={`sky ${front ? 'front' : ''}`} aria-hidden />
       <div className="vignette" aria-hidden />
       {stage !== 'closed' && <div className="flash" aria-hidden />}
@@ -124,8 +137,9 @@ export default function App() {
             >
               <p className="tease">У тебе є маленьке святкове диво...</p>
               <button className="open-btn" onClick={open} disabled={stage !== 'closed'}>
+                <i className="sheen" />
+                <Gift />
                 <span>Відкрити подарунок</span>
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden><path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6z" fill="currentColor" /></svg>
               </button>
             </motion.div>
           </motion.section>
@@ -136,7 +150,7 @@ export default function App() {
         {stage === 'card' && (
           <motion.section key="card" className="card-wrap" exit={{ opacity: 0, y: 60, scale: 0.8, transition: { duration: 0.45 } }}>
             <Floaters />
-            <Card onMagic={() => sky.current?.salvo()} onReplay={replay} />
+            <Card away={show} onMagic={startShow} onReturn={endShow} onReplay={replay} />
           </motion.section>
         )}
       </AnimatePresence>
@@ -145,13 +159,10 @@ export default function App() {
 }
 
 /** Листівка. Народжується рівно на місці листа з конверта й виростає з нього одним рухом. */
-function Card({ onMagic, onReplay }: { onMagic: () => void; onReplay: () => void }) {
+function Card({ away, onMagic, onReturn, onReplay }: { away: boolean; onMagic: () => void; onReturn: () => void; onReplay: () => void }) {
   const frame = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const born = useRef(performance.now());
-  const back = useRef(0);
-  // away — листівка з'їхала вниз, небо вільне для салюту
-  const [away, setAway] = useState(false);
   const [more, setMore] = useState(false);
 
   useLayoutEffect(() => {
@@ -179,22 +190,19 @@ function Card({ onMagic, onReplay }: { onMagic: () => void; onReplay: () => void
     const check = () => setMore(performance.now() - born.current > 3600 && el.scrollHeight - el.clientHeight - el.scrollTop > 60);
     el.addEventListener('scroll', check, { passive: true });
     const t = window.setTimeout(check, 3700);
-    return () => { el.removeEventListener('scroll', check); clearTimeout(t); clearTimeout(back.current); };
+    return () => { el.removeEventListener('scroll', check); clearTimeout(t); };
   }, []);
 
   const magic = () => {
     const el = frame.current!;
     el.style.setProperty('--down', `${innerHeight - el.getBoundingClientRect().top - 74}px`);
-    setAway(true);
     onMagic();
     try { navigator.vibrate?.([12, 60, 12]); } catch { /* немає вібрації */ }
-    clearTimeout(back.current);
-    back.current = window.setTimeout(() => setAway(false), 5600);
   };
 
   const rv = { root: scroll, born: born.current };
   return (
-    <div ref={frame} className={`card-frame ${away ? 'away' : ''}`} onClick={() => away && setAway(false)}>
+    <div ref={frame} className={`card-frame ${away ? 'away' : ''}`} onClick={() => away && onReturn()}>
       <Sparkles />
       <article className="card">
         <div className="cover" aria-hidden><LetterFace /></div>
@@ -208,15 +216,15 @@ function Card({ onMagic, onReplay }: { onMagic: () => void; onReplay: () => void
               <Reveal {...rv} order={0.4}>З Різдвом Христовим та прийдешнім Новим роком,</Reveal>
               <span className="name">
                 <Reveal {...rv} order={1.5} className="gild" kind="write">{NAME_CALL}!</Reveal>{' '}
-                <Reveal {...rv} order={3.6} className="emo" kind="pop">🎄✨</Reveal>
+                <Reveal {...rv} order={3.6} className="emo" kind="pop"><Tree /><Sparks /></Reveal>
               </span>
             </h1>
             {PARAGRAPHS.map((p, i) => (
-              <Reveal key={p} {...rv} order={3.4 + i * 1.1} className="wish">{p}</Reveal>
+              <Reveal key={p} {...rv} order={3.4 + i * 1.1} className="wish">{p}{i === PARAGRAPHS.length - 1 && <>{'\u00a0'}<Heart /></>}</Reveal>
             ))}
-            <Reveal {...rv} order={7.6} className="sign" kind="write">З найкращими побажаннями ❤️</Reveal>
+            <Reveal {...rv} order={7.6} className="sign" kind="write">З найкращими побажаннями{'\u00a0'}<Heart /></Reveal>
             <Reveal {...rv} order={8.8} className="actions">
-              <button className="magic" onClick={(e) => { e.stopPropagation(); magic(); }}>Ще трохи магії ✨</button>
+              <button className="magic" onClick={(e) => { e.stopPropagation(); magic(); }}><span>Ще трохи магії</span><Sparks /></button>
               <button className="again" onClick={onReplay}>Відкрити конверт ще раз</button>
             </Reveal>
           </div>
@@ -261,7 +269,7 @@ function LetterFace() {
     <>
       <span className="letter-line">З Різдвом</span>
       <span className="letter-line small">та Новим роком</span>
-      <span className="letter-heart">❤</span>
+      <span className="letter-heart"><Heart /></span>
     </>
   );
 }
@@ -307,7 +315,7 @@ function Envelope({ opening, onOpen }: { opening: boolean; onOpen: () => void })
           <LetterFace />
         </motion.div>
         <div className="env-front">
-          <span className="to">Для {NAME_FOR} <span className="heart">❤️</span></span>
+          <span className="to">Для {NAME_FOR} <Heart className="beat" /></span>
         </div>
         <motion.div
           className="ribbon"
@@ -363,6 +371,11 @@ function Garland() {
   const colors = ['#f5d27a', '#c41e3a', '#7fd8a8', '#ffb3c1', '#ffe9b0'];
   return (
     <svg className="garland" viewBox="0 0 600 60" preserveAspectRatio="none" aria-hidden>
+      <defs>
+        {colors.map((c, i) => (
+          <radialGradient key={c} id={`h${i}`}><stop offset="0" stopColor={c} /><stop offset="1" stopColor={c} stopOpacity="0" /></radialGradient>
+        ))}
+      </defs>
       <path d="M0 8 Q 75 46 150 18 T 300 18 T 450 18 T 600 8" fill="none" stroke="#2f4a3b" strokeWidth="2" />
       {bulbs.map((i) => {
         const x = 20 + i * 47;
@@ -372,7 +385,7 @@ function Garland() {
         return (
           <g key={i} transform={`translate(${x} ${y})`}>
             <rect x="-3" y="-4" width="6" height="5" rx="1" fill="#8a7a4a" />
-            <circle cx="0" cy="8" r="13" fill={c} className="halo" style={{ animationDelay: `${(i % 5) * 0.35}s` }} />
+            <circle cx="0" cy="8" r="17" fill={`url(#h${i % colors.length})`} className="halo" style={{ animationDelay: `${(i % 5) * 0.35}s` }} />
             <ellipse cx="0" cy="8" rx="5" ry="8" fill={c} />
             <ellipse cx="-1.4" cy="5.5" rx="1.3" ry="2.6" fill="#fff" opacity=".6" />
           </g>

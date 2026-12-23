@@ -1,6 +1,8 @@
 // Небо на одному canvas: сніг, мерехтливі зірки, салюти, золоті іскри й конфеті.
 // Один цикл requestAnimationFrame, кількість частинок залежить від розміру екрана.
 
+import { Show, glow } from './show';
+
 type Flake = { x: number; y: number; r: number; vy: number; drift: number; ph: number; a: number };
 type Star = { x: number; y: number; r: number; ph: number; sp: number };
 type Spark = {
@@ -32,6 +34,33 @@ export class Sky {
   private nextAuto = 0;
   private reduced = false;
   private visible = true;
+  private show: Show | null = null;
+  private halos = new Map<string, HTMLCanvasElement>();
+  private flashes: { x: number; y: number; size: number; life: number; color: string }[] = [];
+  private swirls: { x: number; y: number; w: number; h: number; life: number }[] = [];
+
+  private halo(color: string) {
+    let c = this.halos.get(color);
+    if (!c) this.halos.set(color, (c = glow(color)));
+    return c;
+  }
+
+  /** Спалах світла */
+  flash(x: number, y: number, size: number, color = '#ffe2a0') { this.flashes.push({ x, y, size, life: 0, color }); }
+
+  /** Золотий вихор, що підіймається спіраллю навколо листа */
+  swirl(x: number, y: number, w: number, h: number) { if (!this.reduced) this.swirls.push({ x, y, w, h, life: 0 }); }
+
+  /** Велике шоу. onEnd — коли час повертати листівку */
+  startShow(name: string, year: string, onEnd: () => void) {
+    this.rockets = []; this.sparks = [];
+    if (this.reduced) { this.launch('heart', this.w / 2); setTimeout(onEnd, 4000); return; }
+    this.show = new Show({
+      w: this.w, h: this.h,
+      launch: (a, b) => this.launch(a, b), glitter: (a, b, c) => this.glitter(a, b, c), flash: (a, b, c, d) => this.flash(a, b, c, d),
+    }, name, year, onEnd);
+  }
+  stopShow() { this.show?.stop(); }
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -94,14 +123,6 @@ export class Sky {
     });
   }
 
-  /** Залп для кнопки «Ще трохи магії» */
-  salvo() {
-    const n = this.reduced ? 3 : this.w < 600 ? 7 : 10;
-    for (let i = 0; i < n; i++) setTimeout(() => this.launch(undefined, (this.w / (n + 1)) * (i + 1)), i * 170);
-    setTimeout(() => this.launch('heart', this.w / 2), n * 170 + 450);
-    this.confetti(this.w / 2, this.h * 0.35, 120);
-  }
-
   /** Конфеті та золоті іскри з точки */
   confetti(x: number, y: number, n = 90) {
     const count = this.reduced ? Math.round(n / 3) : n;
@@ -119,10 +140,10 @@ export class Sky {
   }
 
   /** Золоті іскри від дотику чи печатки */
-  glitter(x: number, y: number, n = 14) {
+  glitter(x: number, y: number, n = 14, power = 1) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = rnd(40, 210);
+      const sp = rnd(40, 210) * power;
       this.sparks.push({
         x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 50, life: 0, max: rnd(0.7, 1.5),
         color: pick(['#f5d27a', '#fff4dc', '#ffe9b0', '#e8a33d']), size: rnd(1, 2.6), kind: 'glitter', rot: Math.random() * 6, vr: 0,
@@ -131,10 +152,11 @@ export class Sky {
   }
 
   private explode(r: Rocket) {
-    const base = this.reduced ? 30 : this.w < 600 ? 60 : 90;
+    const base = this.reduced ? 30 : this.w < 600 ? 72 : 120;
     const add = (vx: number, vy: number, color: string, max: number, size = rnd(1.4, 2.4)) =>
       this.sparks.push({ x: r.x, y: r.y, vx, vy, life: 0, max, color, size, kind: 'spark', rot: 0, vr: 0, trail: [] });
     const second = pick(PALETTE);
+    this.flash(r.x, r.y, Math.min(this.w, this.h) * 0.55, r.color);
     if (r.shape === 'heart') {
       const n = base + 20;
       // з опором повітря (×1.6/с) частинка пролітає ≈ v / 1.6 — серце виходить радіусом ≈ 18% екрана
@@ -178,14 +200,39 @@ export class Sky {
     }
 
     // автоматичні салюти
-    if (this.auto && now > this.nextAuto) {
+    if (this.auto && !this.show && now > this.nextAuto) {
       this.launch();
       if (Math.random() < 0.35) setTimeout(() => this.launch(), 260);
       this.nextAuto = now + (this.reduced ? 9000 : rnd(2600, 5200));
     }
 
-    // ракети
     ctx.globalCompositeOperation = 'lighter';
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const f = this.flashes[i];
+      f.life += dt;
+      const k = f.life / 0.55;
+      if (k >= 1) { this.flashes.splice(i, 1); continue; }
+      const z = f.size * (0.5 + 0.9 * k);
+      ctx.globalAlpha = (1 - k) ** 2 * 0.75;
+      ctx.drawImage(this.halo(f.color), f.x - z / 2, f.y - z / 2, z, z);
+    }
+    for (let i = this.swirls.length - 1; i >= 0; i--) {
+      const v = this.swirls[i];
+      v.life += dt;
+      const u = v.life / 1.5;
+      if (u >= 1) { this.swirls.splice(i, 1); continue; }
+      for (let arm = 0; arm < 2; arm++) {
+        const a = u * 13 + arm * Math.PI;
+        const x = v.x + Math.cos(a) * v.w * (0.62 + 0.12 * Math.sin(u * 5));
+        const y = v.y - u * v.h + Math.sin(a) * v.w * 0.14;
+        this.glitter(x, y, 2, 0.35);
+        const z = 34;
+        ctx.globalAlpha = Math.sin(u * Math.PI);
+        ctx.drawImage(this.halo('#f5c95a'), x - z / 2, y - z / 2, z, z);
+      }
+    }
+
+    // ракети
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const r = this.rockets[i];
       r.vy += 420 * dt;
@@ -211,9 +258,10 @@ export class Sky {
         ctx.globalAlpha = k * 0.55;
         ctx.strokeStyle = p.color; ctx.lineWidth = p.size * 0.8;
         ctx.beginPath(); const t0 = p.trail![0]; ctx.moveTo(t0[0], t0[1]); ctx.lineTo(p.x, p.y); ctx.stroke();
-        ctx.globalAlpha = k * (0.75 + 0.25 * Math.sin(p.life * 40));
-        ctx.fillStyle = p.color;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+        // під кінець іскра тріскотить
+        ctx.globalAlpha = Math.min(1, k * 1.5) * (k < 0.4 ? 0.5 + 0.5 * Math.sin(p.life * 46 + p.max * 90) : 1);
+        const z = p.size * 7;
+        ctx.drawImage(this.halo(p.color), p.x - z / 2, p.y - z / 2, z, z);
       } else {
         p.vx *= 1 - 0.9 * dt; p.vy += 260 * dt; p.vy = Math.min(p.vy, p.kind === 'confetti' ? 120 : 90);
         p.x += (p.vx + Math.sin(p.life * 4 + p.rot) * 30) * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
@@ -232,6 +280,8 @@ export class Sky {
       }
     }
     ctx.globalCompositeOperation = 'source-over';
+
+    if (this.show) { this.show.frame(ctx, dt); if (this.show.done) this.show = null; }
 
     // сніг — поверх салютів
     for (const f of this.flakes) {
