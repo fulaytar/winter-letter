@@ -44,7 +44,7 @@ export default function App() {
       const m = music.current;
       if (!m) return;
       if (document.hidden) { resume = m.playing; if (resume) m.pause(); }
-      else if (resume) { resume = false; m.play().then(setSound); }
+      else if (resume) { resume = false; m.play(); }
     };
     document.addEventListener('visibilitychange', onVis);
     return () => { document.removeEventListener('visibilitychange', onVis); sky.current?.destroy(); music.current?.destroy(); timers.current.forEach(clearTimeout); };
@@ -57,8 +57,9 @@ export default function App() {
     setStage('opening');
     setOpened(true);
     setFront(true);
-    // музика — лише після дотику, як вимагають браузери
-    music.current?.play().then(setSound);
+    // відкриття завжди з музикою, навіть якщо перед тим її вимкнули
+    music.current?.play(true);
+    setSound(true);
     try { navigator.vibrate?.(18); } catch { /* немає вібрації */ }
     const at = (sel: string) => {
       const r = document.querySelector(sel)?.getBoundingClientRect();
@@ -74,10 +75,10 @@ export default function App() {
     later(3100, () => setFront(false)); // далі салюти — вже за листівкою, щоб не заважали читати
   }, [stage]);
 
-  const toggleSound = async () => {
+  const toggleSound = () => {
     if (!music.current) return;
     if (music.current.playing) { music.current.pause(); setSound(false); }
-    else setSound(await music.current.play());
+    else { music.current.play(); setSound(true); }
   };
 
   const startShow = () => {

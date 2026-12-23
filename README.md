@@ -8,4 +8,4 @@ GitHub Pages бере сайт із папки `docs`: після змін ви�
 
 - Ім'я: `NAME_FOR` і `NAME_CALL` у `src/App.tsx` та `<title>` в `index.html`; літера на печатці — у компоненті `Envelope`.
 - Текст привітання: `PARAGRAPHS` у `src/App.tsx`.
-- Сніг і салюти: `src/sky.ts`. Музика («Щедрик», синтезується в браузері): `src/music.ts`.
+- Сніг і салюти: `src/sky.ts`. Шоу: `src/show.ts`. Значки: `src/icons.tsx`. Музика («Щедрик»): `public/music.mp3`, щоб змінити — заміни файл.
