@@ -365,32 +365,63 @@ function Seal() {
   );
 }
 
-/** Гірлянда з вогниками над листівкою */
+/**
+ * Гірлянда провисає між золотими намистинами на рамці. Малюється в справжніх пікселях
+ * за шириною листівки, а лампочки стоять на тій самій кривій, що й дріт.
+ */
 function Garland() {
-  const bulbs = Array.from({ length: 13 }, (_, i) => i);
-  const colors = ['#f5d27a', '#c41e3a', '#7fd8a8', '#ffb3c1', '#ffe9b0'];
+  const ref = useRef<SVGSVGElement>(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const measure = () => setW(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const colors = ['#f0b93a', '#c8213f', '#3fae78', '#ef7f95'];
+  const EDGE = 10; // лінія рамки
+  const swags = w < 480 ? 2 : 3;
+  const per = w < 480 ? 5 : 6;
+  const span = (w - EDGE * 2) / swags;
+  const sag = Math.min(21, span * 0.13);
+  const pegs = Array.from({ length: swags + 1 }, (_, i) => EDGE + i * span);
+  const wire = pegs.slice(0, -1).map((x) => `M${x} ${EDGE}Q${x + span / 2} ${EDGE + sag * 2} ${x + span} ${EDGE}`).join('');
+  const bulbs = pegs.slice(0, -1).flatMap((x, i) =>
+    Array.from({ length: per }, (_, j) => {
+      const t = (j + 0.5) / per;
+      return { x: x + span * t, y: EDGE + 4 * sag * t * (1 - t), n: i * per + j };
+    }),
+  );
   return (
-    <svg className="garland" viewBox="0 0 600 60" preserveAspectRatio="none" aria-hidden>
+    <svg ref={ref} className="garland" aria-hidden>
       <defs>
         {colors.map((c, i) => (
-          <radialGradient key={c} id={`h${i}`}><stop offset="0" stopColor={c} /><stop offset="1" stopColor={c} stopOpacity="0" /></radialGradient>
+          <radialGradient key={c} id={`h${i}`}><stop offset="0" stopColor={c} stopOpacity=".85" /><stop offset="1" stopColor={c} stopOpacity="0" /></radialGradient>
         ))}
+        <radialGradient id="bead" cx="35%" cy="30%" r="75%"><stop offset="0" stopColor="#fff3cf" /><stop offset=".55" stopColor="#dcae50" /><stop offset="1" stopColor="#a87722" /></radialGradient>
       </defs>
-      <path d="M0 8 Q 75 46 150 18 T 300 18 T 450 18 T 600 8" fill="none" stroke="#2f4a3b" strokeWidth="2" />
-      {bulbs.map((i) => {
-        const x = 20 + i * 47;
-        const t = x / 600;
-        const y = 8 + Math.abs(Math.sin(t * Math.PI * 4)) * 22 + 6;
-        const c = colors[i % colors.length];
-        return (
-          <g key={i} transform={`translate(${x} ${y})`}>
-            <rect x="-3" y="-4" width="6" height="5" rx="1" fill="#8a7a4a" />
-            <circle cx="0" cy="8" r="17" fill={`url(#h${i % colors.length})`} className="halo" style={{ animationDelay: `${(i % 5) * 0.35}s` }} />
-            <ellipse cx="0" cy="8" rx="5" ry="8" fill={c} />
-            <ellipse cx="-1.4" cy="5.5" rx="1.3" ry="2.6" fill="#fff" opacity=".6" />
-          </g>
-        );
-      })}
+      {w > 0 && (
+        <>
+          <path d={wire} fill="none" stroke="#1d4a35" strokeWidth="1.8" strokeLinecap="round" />
+          {bulbs.map(({ x, y, n }) => {
+            const i = n % colors.length;
+            return (
+              <g key={n} transform={`translate(${x} ${y})`}>
+                <g className="sway" style={{ animationDelay: `${-(n * 0.7) % 4}s` }}>
+                  <circle cy="12" r="15" fill={`url(#h${i})`} className="halo" style={{ animationDelay: `${(n % 5) * 0.35}s` }} />
+                  <path d="M0 5C3.600 7 5 10 5 13C5 16.500 2.600 19.500 0 21C-2.600 19.500 -5 16.500 -5 13C-5 10 -3.600 7 0 5Z" fill={colors[i]} />
+                  <path d="M-2.300 9.500C-3.200 11.500 -3.200 13.500 -2.500 15.200" fill="none" stroke="#fff" strokeOpacity=".75" strokeWidth="1.300" strokeLinecap="round" />
+                  <rect x="-2.700" y="-1" width="5.400" height="7" rx="1.600" fill="#1d4a35" />
+                </g>
+              </g>
+            );
+          })}
+          {pegs.map((x) => <circle key={x} cx={x} cy={EDGE} r="4.200" fill="url(#bead)" stroke="#8f6419" strokeOpacity=".5" strokeWidth=".6" />)}
+        </>
+      )}
     </svg>
   );
 }

@@ -356,7 +356,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   overscroll-behavior: contain;
   scrollbar-width: none;
   /* зверху текст ховається під гірлянду, знизу м'яко тане */
-  --m: linear-gradient(transparent 34px, #000 74px, #000 calc(100% - 46px), transparent calc(100% - 10px));
+  --m: linear-gradient(transparent 56px, #000 76px, #000 calc(100% - 46px), transparent calc(100% - 10px));
   -webkit-mask-image: var(--m);
   mask-image: var(--m);
   -webkit-overflow-scrolling: touch;
@@ -372,10 +372,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .garland {
   position: absolute; left: 0; right: 0; top: 0; z-index: 2;
-  display: block; width: 100%; height: clamp(44px, 9vw, 60px);
+  display: block; width: 100%; height: 60px; overflow: visible;
   pointer-events: none;
   animation: drop 0.9s 0.55s cubic-bezier(0.3, 1.4, 0.5, 1) both;
 }
+.sway { transform-origin: 0 0; animation: sway 4s ease-in-out infinite alternate; }
+@keyframes sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
 @keyframes drop { from { opacity: 0; transform: translateY(-100%); } }
 .halo { opacity: 0.25; animation: glow 2.2s ease-in-out infinite; }
 @keyframes glow { 50% { opacity: 0.95; } }
@@ -404,7 +406,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .more svg { animation: nod 1.5s ease-in-out infinite; }
 @keyframes nod { 50% { transform: translateY(4px); } }
 .card-inner {
-  padding: calc(clamp(44px, 9vw, 60px) + 6px) clamp(22px, 6vw, 56px) 50px;
+  padding: 64px clamp(22px, 6vw, 56px) 50px;
   text-align: center;
 }
 .ornament { color: var(--gold); margin: 4px 0 10px; }
@@ -543,7 +545,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aurora, .open-btn, .open-btn::after, .sheen::before, .lid, .beat, .spark, .halo, .more svg, .sparkle, .floater, .magic::after { animation: none !important; }
+  .aurora, .open-btn, .open-btn::after, .sheen::before, .lid, .beat, .spark, .sway, .halo, .more svg, .sparkle, .floater, .magic::after { animation: none !important; }
   .floater, .flash { display: none; }
   .rv > .rv-in { transition-duration: 0.01s !important; }
 }

@@ -31,6 +31,18 @@ export function glow(color: string): HTMLCanvasElement {
   return c;
 }
 
+/** Сяйво без білого осердя — для великих плям світла позаду форми */
+function haze(color: string): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (let i = 0; i <= 8; i++) gr.addColorStop(i / 8, color + Math.round(150 * (1 - i / 8) ** 2.2).toString(16).padStart(2, '0'));
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  return c;
+}
+
 export type ShowHost = {
   w: number; h: number;
   launch: (shape?: 'ring' | 'peony' | 'heart' | 'willow', x?: number) => void;
@@ -40,6 +52,9 @@ export type ShowHost = {
 
 export class Show {
   private sprites = COLORS.map(glow);
+  private hazeGold = haze('#f5c95a');
+  private hazeRed = haze('#ff4d67');
+  private starOut = 9; // скільки секунд тому зірка почала зникати
   private dots: Dot[] = [];
   private t = 0;
   private act: Act = 'comet';
@@ -111,6 +126,7 @@ export class Show {
 
   private go(act: Act) {
     const prev = this.act;
+    if (prev === 'tree') this.starOut = 0;
     this.act = act;
     this.actT = 0;
     const { w, h } = this.s;
@@ -261,7 +277,8 @@ export class Show {
             const v = (j: number) => { const rr = j % 2 ? R * 0.42 : R; const an = -Math.PI / 2 + (j * Math.PI) / 5; return [Math.cos(an) * rr, Math.sin(an) * rr]; };
             const p = v(i), q = v(i + 1), m = Math.sqrt(d.r);
             tx = g.cx + (p[0] + (q[0] - p[0]) * f) * m * Math.cos(rot * 0.6); ty = g.top + (p[1] + (q[1] - p[1]) * f) * m;
-            size = d.treeSize * (0.4 + lit);
+            // коли спалахує намальована зірка, пил усередині неї гасне
+            size = d.treeSize * 0.7; a = 1 - lit;
           } else {
             const an = d.a + rot, z = Math.sin(an);
             tx = g.cx + Math.cos(an) * d.r * g.R; ty = g.top + g.H * (0.05 + d.h * 0.92) + z * d.r * g.R * 0.2;
@@ -297,16 +314,71 @@ export class Show {
 
     // загальне сяйво за формою
     if (this.act !== 'burst') {
-      const z = Math.min(w, h) * (1.15 + beat * 3);
-      ctx.globalAlpha = 0.13 * Math.min(1, this.actT) + beat;
-      ctx.drawImage(this.sprites[this.act === 'heart' ? RED : GOLD], w / 2 - z / 2, h * 0.41 - z / 2, z, z);
+      const z = Math.min(w, h) * (1.3 + beat * 3);
+      ctx.globalAlpha = Math.min(1, 0.3 * Math.min(1, this.actT) + beat * 2);
+      ctx.drawImage(this.act === 'heart' ? this.hazeRed : this.hazeGold, w / 2 - z / 2, h * 0.41 - z / 2, z, z);
     }
-    if (this.act === 'tree' && lit > 0) {
-      const z = g.H * (0.34 + 0.05 * Math.sin(T * 4));
-      ctx.globalAlpha = 0.75 * lit;
-      ctx.drawImage(this.sprites[GOLD], g.cx - z / 2, g.top - z / 2, z, z);
+    this.starOut += dt;
+    if (this.act === 'tree' && this.actT > 1.9) {
+      // вистрибує з легким перельотом
+      const u = Math.min(1, (this.actT - 1.9) / 0.6);
+      this.star(ctx, g.cx, g.top, g.H * 0.088 * (1 + 2.7 * (u - 1) ** 3 + 1.7 * (u - 1) ** 2), Math.min(1, u * 3));
+    } else if (this.starOut < 0.45) {
+      const u = this.starOut / 0.45;
+      this.star(ctx, g.cx, g.top - u * 30, g.H * 0.088 * (1 + u * 1.6), 1 - u);
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** Гранчаста золота зірка: світлі й темні грані, промені, що повільно обертаються */
+  private star(ctx: CanvasRenderingContext2D, x: number, y: number, R: number, alpha: number) {
+    if (R <= 0) return;
+    const T = this.t;
+    const pulse = 0.5 + 0.5 * Math.sin(T * 3.2);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = 'lighter';
+    const hz = R * (6.4 + pulse * 0.8);
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.drawImage(this.hazeGold, -hz / 2, -hz / 2, hz, hz);
+    // промені: довгі тонкі відблиски
+    for (let i = 0; i < 8; i++) {
+      ctx.save();
+      ctx.rotate(T * 0.22 + (i * Math.PI) / 8);
+      const len = R * (i % 2 ? 3.6 : 5.6) * (0.85 + 0.15 * Math.sin(T * 4 + i * 1.7));
+      const th = R * (i % 2 ? 0.09 : 0.14);
+      ctx.globalAlpha = alpha * (i % 2 ? 0.45 : 0.75);
+      ctx.drawImage(this.hazeGold, -len / 2, -th, len, th * 2);
+      ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = alpha;
+    // легкий поворот навколо осі, ніби зірка об'ємна
+    ctx.scale(0.84 + 0.16 * Math.cos(T * 1.15), 1);
+    const v = (j: number): [number, number] => {
+      const r = j % 2 ? R * 0.45 : R, a = -Math.PI / 2 + (j * Math.PI) / 5;
+      return [Math.cos(a) * r, Math.sin(a) * r];
+    };
+    const light = -Math.PI * 0.75 + Math.sin(T * 1.15) * 0.7;
+    for (let j = 0; j < 10; j++) {
+      const p = v(j), q = v(j + 1);
+      // грань тим світліша, чим більше повернута до світла
+      const n = -Math.PI / 2 + ((j + 0.5) * Math.PI) / 5 + (j % 2 ? -0.95 : 0.95);
+      const k = 0.5 + 0.5 * Math.cos(n - light);
+      ctx.fillStyle = `rgb(${Math.round(196 + 59 * k)},${Math.round(128 + 112 * k)},${Math.round(26 + 158 * k * k)})`;
+      ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 0.6;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    ctx.strokeStyle = '#fff0bd'; ctx.lineWidth = Math.max(0.8, R * 0.05); ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let j = 0; j < 10; j++) { const p = v(j); if (j) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+    ctx.closePath(); ctx.stroke();
+    // іскра на верхньому промені
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * pulse * 0.9;
+    const z = R * 0.9;
+    ctx.drawImage(this.sprites[WHITE], -R * 0.2 - z / 2, -R * 0.45 - z / 2, z, z);
+    ctx.restore();
   }
 }
