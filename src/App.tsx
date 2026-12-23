@@ -47,7 +47,7 @@ export default function App() {
       else if (resume) { resume = false; m.play().then(setSound); }
     };
     document.addEventListener('visibilitychange', onVis);
-    return () => { document.removeEventListener('visibilitychange', onVis); sky.current?.destroy(); music.current?.pause(); timers.current.forEach(clearTimeout); };
+    return () => { document.removeEventListener('visibilitychange', onVis); sky.current?.destroy(); music.current?.destroy(); timers.current.forEach(clearTimeout); };
   }, []);
 
   const later = (ms: number, fn: () => void) => timers.current.push(window.setTimeout(fn, ms));

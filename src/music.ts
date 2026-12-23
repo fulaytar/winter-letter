@@ -1,5 +1,6 @@
 // «Щедрик» М. Леонтовича (1916, суспільне надбання) — синтезовані дзвіночки на Web Audio.
-// Жодних аудіофайлів: музика генерується в браузері, тож сторінка лишається легкою.
+// Жодних аудіофайлів. Мелодія складається один раз заздалегідь (OfflineAudioContext) у готовий
+// запис, що грає по колу: під час салютів телефон нічого не синтезує, тож звук не рветься.
 
 const N: Record<string, number> = {};
 {
@@ -50,118 +51,138 @@ function score(): { events: Ev[]; beats: number } {
   return { events: ev, beats: bar * 3 };
 }
 
+const BEAT = 0.36; // секунд на чверть
+const TAIL = 3; // відлуння останніх нот, с
+
+function bell(ctx: BaseAudioContext, dry: AudioNode, wet: AudioNode, t: number, f: number, d: number, v: number) {
+  const out = ctx.createGain();
+  out.connect(dry);
+  out.connect(wet);
+  // дзвіночок: основний тон + негармонічні обертони, що згасають швидше
+  const parts: [number, number, number][] = [[1, 1, 1], [2, 0.42, 0.55], [2.76, 0.22, 0.35], [5.4, 0.09, 0.18], [0.5, 0.18, 1.2]];
+  for (const [mul, amp, dec] of parts) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = f * mul;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(v * amp, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d * dec + 0.05);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + d * dec + 0.1);
+  }
+}
+
+function pad(ctx: BaseAudioContext, dry: AudioNode, wet: AudioNode, t: number, f: number, d: number, v: number) {
+  const g = ctx.createGain();
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 900;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(v, t + d * 0.3);
+  g.gain.linearRampToValueAtTime(0, t + d);
+  for (const det of [-6, 6]) {
+    const o = ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    o.detune.value = det;
+    o.connect(lp);
+    o.start(t);
+    o.stop(t + d + 0.05);
+  }
+  lp.connect(g);
+  g.connect(dry);
+  g.connect(wet);
+}
+
+/** Скласти всю мелодію в один запис, готовий грати по колу без шва */
+async function render(): Promise<AudioBuffer> {
+  const rate = 44100;
+  const { events, beats } = score();
+  const loop = Math.round(beats * BEAT * rate);
+  const OC = window.OfflineAudioContext || (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  const ctx = new OC(2, loop + TAIL * rate, rate);
+  // проста «зала»: імпульс із загасаючого шуму
+  const len = rate * 2.4;
+  const ir = ctx.createBuffer(2, len, rate);
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
+  }
+  const verb = ctx.createConvolver();
+  verb.buffer = ir;
+  const wet = ctx.createGain();
+  wet.gain.value = 0.32;
+  verb.connect(wet).connect(ctx.destination);
+  for (const e of events) {
+    if (e.kind === 'bell') bell(ctx, ctx.destination, verb, e.t * BEAT, e.f, e.d, e.v);
+    else pad(ctx, ctx.destination, verb, e.t * BEAT, e.f, e.d * BEAT, e.v);
+  }
+  const raw = await ctx.startRendering();
+  const out = ctx.createBuffer(2, loop, rate);
+  let peak = 0;
+  for (let c = 0; c < 2; c++) {
+    const src = raw.getChannelData(c);
+    const dst = out.getChannelData(c);
+    dst.set(src.subarray(0, loop));
+    // хвіст відлуння переносимо на початок — повтор звучить суцільно
+    for (let i = loop; i < src.length; i++) dst[i - loop] += src[i];
+    for (let i = 0; i < loop; i++) peak = Math.max(peak, Math.abs(dst[i]));
+  }
+  for (let c = 0; c < 2; c++) { const d = out.getChannelData(c); for (let i = 0; i < loop; i++) d[i] *= 0.9 / (peak || 1); }
+  return out;
+}
+
 export class Music {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private verb: ConvolverNode | null = null;
-  private timer = 0;
-  private loopStart = 0;
-  private nextIdx = 0;
-  private song = score();
-  private readonly beat = 0.36; // с на чверть
+  private src: AudioBufferSourceNode | null = null;
+  private track: Promise<AudioBuffer>;
   playing = false;
 
-  private init() {
-    const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AC();
-    const master = ctx.createGain();
-    master.gain.value = 0;
-    // проста «зала»: імпульс із загасаючого шуму
-    const len = ctx.sampleRate * 2.6;
-    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) {
-      const d = ir.getChannelData(c);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
-    }
-    const verb = ctx.createConvolver();
-    verb.buffer = ir;
-    const wet = ctx.createGain();
-    wet.gain.value = 0.32;
-    verb.connect(wet).connect(master);
-    master.connect(ctx.destination);
-    this.ctx = ctx; this.master = master; this.verb = verb;
+  constructor() {
+    // складаємо одразу, поки людина роздивляється конверт
+    this.track = render();
+    this.track.catch(() => {});
+    addEventListener('pointerdown', this.wake);
   }
 
-  private bell(t: number, f: number, d: number, v: number) {
-    const ctx = this.ctx!;
-    const out = ctx.createGain();
-    out.connect(this.master!);
-    out.connect(this.verb!);
-    // дзвіночок: основний тон + негармонічні обертони, що згасають швидше
-    const parts: [number, number, number][] = [[1, 1, 1], [2, 0.42, 0.55], [2.76, 0.22, 0.35], [5.4, 0.09, 0.18], [0.5, 0.18, 1.2]];
-    for (const [mul, amp, dec] of parts) {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = 'sine';
-      o.frequency.value = f * mul;
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(v * amp, t + 0.004);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + d * dec + 0.05);
-      o.connect(g).connect(out);
-      o.start(t);
-      o.stop(t + d * dec + 0.1);
-    }
-  }
-
-  private pad(t: number, f: number, d: number, v: number) {
-    const ctx = this.ctx!;
-    const g = ctx.createGain();
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 900;
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(v, t + d * 0.3);
-    g.gain.linearRampToValueAtTime(0, t + d);
-    for (const det of [-6, 6]) {
-      const o = ctx.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      o.detune.value = det;
-      o.connect(lp);
-      o.start(t);
-      o.stop(t + d + 0.05);
-    }
-    lp.connect(g).connect(this.master!);
-    g.connect(this.verb!);
-  }
-
-  private schedule = () => {
-    const ctx = this.ctx!;
-    const ahead = ctx.currentTime + 0.4;
-    const evs = this.song.events;
-    for (;;) {
-      if (this.nextIdx >= evs.length) {
-        this.nextIdx = 0;
-        this.loopStart += this.song.beats * this.beat;
-      }
-      const e = evs[this.nextIdx];
-      const t = this.loopStart + e.t * this.beat;
-      if (t > ahead) break;
-      if (t >= ctx.currentTime - 0.05) {
-        if (e.kind === 'bell') this.bell(t, e.f, e.d, e.v);
-        else this.pad(t, e.f, e.d * this.beat, e.v);
-      }
-      this.nextIdx++;
-    }
+  /** Після дзвінка чи сповіщення система може зупинити звук — перший дотик його повертає */
+  private wake = () => {
+    if (this.playing && this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
   };
 
   /** Викликати лише з обробника натискання (вимога браузерів) */
   async play() {
+    this.playing = true;
     try {
-      if (!this.ctx) this.init();
-      const ctx = this.ctx!;
-      if (ctx.state === 'suspended') await ctx.resume();
-      const now = ctx.currentTime;
-      this.master!.gain.cancelScheduledValues(now);
-      this.master!.gain.setValueAtTime(this.master!.gain.value, now);
-      this.master!.gain.linearRampToValueAtTime(0.5, now + 1.2);
-      if (!this.timer) {
-        this.loopStart = now + 0.15;
-        this.nextIdx = 0;
-        this.timer = window.setInterval(this.schedule, 120);
-        this.schedule();
+      if (!this.ctx) {
+        // iPhone: грати як музика, навіть коли бокова кнопка на «без звуку»
+        const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+        if (session) session.type = 'playback';
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        // playback — більший запас звуку: надійніше за швидку реакцію
+        this.ctx = new AC({ latencyHint: 'playback' });
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0;
+        this.master.connect(this.ctx.destination);
       }
-      this.playing = true;
+      const ctx = this.ctx;
+      const g = this.master!.gain;
+      if (ctx.state !== 'running') await ctx.resume();
+      const buffer = await this.track;
+      if (!this.playing) return false; // встигли вимкнути, поки складалося
+      if (!this.src) {
+        this.src = ctx.createBufferSource();
+        this.src.buffer = buffer;
+        this.src.loop = true;
+        this.src.connect(this.master!);
+        this.src.start();
+      }
+      const now = ctx.currentTime;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(0.55, now + 1);
     } catch {
       this.playing = false;
     }
@@ -169,14 +190,18 @@ export class Music {
   }
 
   pause() {
+    this.playing = false;
     if (!this.ctx || !this.master) return;
     const now = this.ctx.currentTime;
-    this.master.gain.cancelScheduledValues(now);
-    this.master.gain.setValueAtTime(this.master.gain.value, now);
-    this.master.gain.linearRampToValueAtTime(0, now + 0.4);
-    window.clearInterval(this.timer);
-    this.timer = 0;
-    this.playing = false;
-    window.setTimeout(() => { if (!this.playing) this.ctx?.suspend(); }, 500);
+    const g = this.master.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + 0.35);
+    window.setTimeout(() => { if (!this.playing) this.ctx?.suspend(); }, 450);
+  }
+
+  destroy() {
+    removeEventListener('pointerdown', this.wake);
+    this.pause();
   }
 }
